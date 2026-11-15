@@ -1,1 +1,9 @@
-# jido-ka
+# jido-ka (自動化)
+
+Scripts that automate maintenance of [shikiru](https://github.com/ferrum-code-dev/shikiru) and [shikiri-yaku](https://github.com/ferrum-code-dev/shikiri-yaku) installations on a host: upgrading the tools, restarting their instances, and similar routine chores.
+
+## Scripts
+
+| Script | Description |
+| --- | --- |
+| [`upgrade.sh`](scripts/upgrade.sh) | Upgrade `shikiru-cli` and `shikiri-yaku`, and restart only the instances affected by an update. [Details](docs/references/upgrade.md). |
