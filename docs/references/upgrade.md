@@ -27,15 +27,18 @@ Upgrades `shikiru-cli` and `shikiri-yaku` (installed as `uv` tools), upgrades th
 
 ### AI agents
 
-The script upgrades the supported AI agents (`claude`, `codex`, `muse`) that are on `PATH`. For each one, it compares the first line of `<agent> --version` before and after the upgrade.
+The script upgrades the supported AI agents (`claude`, `codex`, `muse`). For each one, it compares the first line of `<agent> --version` before and after the upgrade.
 
-| Agent | Installed via Homebrew cask | Otherwise |
+The executable that the shell finds on `PATH` (`command -v <agent>`) decides how it is upgraded. The upgrade method follows that executable, not whatever else is installed:
+
+| Agent | Executable is from Homebrew cask | Otherwise |
 | --- | --- | --- |
 | `claude` | `brew upgrade --cask claude-code@latest` | `claude update` |
 | `codex` | `brew upgrade --cask codex` | `codex update` |
-| `muse` | `brew upgrade --cask muse-code` | skipped (no upgrade method) |
+| `muse` | `brew upgrade --cask muse-code` | skipped with `(no upgrade method)` |
 
-- An agent is "installed via Homebrew" when `brew list --cask <cask>` succeeds.
+- "From Homebrew cask" means the executable's real path (symlinks resolved) is inside that cask's Caskroom directory (`$(brew --caskroom)/<cask>/`).
+- A mixed installation is handled by the executable on `PATH`. For example, if `claude` on `PATH` is a native install and the Homebrew cask is also present, the native `claude update` runs and the cask is left alone.
 - An agent that is not on `PATH` is skipped with `– <agent> (not installed)`.
 - An agent upgrade does not restart shikiru projects or shikiri-yaku instances; new runs use the new version.
 
@@ -77,5 +80,5 @@ Colors are used only when the output is a terminal.
 
 - Component paths are read from `config.toml` with `sed` and match only lines of the form `path = "..."`.
 - Agent versions are compared by the first line of `--version` output, so a change in that line counts as an upgrade.
-- Muse Code has no self-updater; an installation not made via its Homebrew cask is skipped.
+- Muse Code has no upgrade command of its own. A `muse` on `PATH` that is not from its Homebrew cask is skipped with a message. This is an open question, not a settled behavior.
 - The script exits with status 0 even if an individual step fails; check the `✘` lines.

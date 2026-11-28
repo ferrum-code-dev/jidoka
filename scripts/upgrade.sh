@@ -37,14 +37,24 @@ upgrade() {
 # First line of an agent CLI's --version output.
 agent_version() { "$1" --version 2>/dev/null | head -n 1; }
 
-# Upgrade an AI agent CLI if it is installed. Uses Homebrew when its cask is installed, else the
-# agent's own <updater> subcommand (empty when it has none). Skips agents that are not installed.
+# True if executable $1 is the binary of Homebrew cask $2, i.e. it resolves into that cask's Caskroom directory.
+owned_by_cask() {
+  local caskroom
+  caskroom=$(brew --caskroom 2>/dev/null) || return 1
+  [ -n "$caskroom" ] || return 1
+  case "$(readlink -f "$1")" in "$(readlink -f "$caskroom")/$2/"*) return 0 ;; esac
+  return 1
+}
+
+# Upgrade an AI agent CLI if it is installed. The executable found on PATH decides the method: if it
+# belongs to <cask>, brew upgrades it; otherwise the agent's own <updater> subcommand (empty when it
+# has none) is used. Skips agents that are not installed.
 upgrade_agent() {
-  local agent="$1" cask="$2" updater="$3" before after out
+  local agent="$1" cask="$2" updater="$3" before after out bin
   local -a cmd
-  if ! command -v "$agent" >/dev/null 2>&1; then skip "$agent (not installed)"; return; fi
+  bin=$(command -v "$agent" 2>/dev/null) || { skip "$agent (not installed)"; return; }
   before=$(agent_version "$agent")
-  if [ -n "$cask" ] && brew list --cask "$cask" >/dev/null 2>&1; then cmd=(brew upgrade --cask "$cask")
+  if [ -n "$cask" ] && owned_by_cask "$bin" "$cask"; then cmd=(brew upgrade --cask "$cask")
   elif [ -n "$updater" ]; then cmd=("$agent" "$updater")
   else skip "$agent $before (no upgrade method)"; return; fi
   if ! out=$("${cmd[@]}" 2>&1); then
