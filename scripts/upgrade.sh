@@ -1,5 +1,6 @@
 #!/bin/bash
 # Usage: upgrade.sh [product]
+#   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
 #   product omitted: restart all running shikiru projects and all shikiri-yaku instances
 
@@ -33,6 +34,27 @@ upgrade() {
   else skip "$tool $after (up to date)"; fi
 }
 
+# First line of an agent CLI's --version output.
+agent_version() { "$1" --version 2>/dev/null | head -n 1; }
+
+# Upgrade an AI agent CLI if it is installed. Uses Homebrew when its cask is installed, else the
+# agent's own <updater> subcommand (empty when it has none). Skips agents that are not installed.
+upgrade_agent() {
+  local agent="$1" cask="$2" updater="$3" before after out
+  local -a cmd
+  if ! command -v "$agent" >/dev/null 2>&1; then skip "$agent (not installed)"; return; fi
+  before=$(agent_version "$agent")
+  if [ -n "$cask" ] && brew list --cask "$cask" >/dev/null 2>&1; then cmd=(brew upgrade --cask "$cask")
+  elif [ -n "$updater" ]; then cmd=("$agent" "$updater")
+  else skip "$agent $before (no upgrade method)"; return; fi
+  if ! out=$("${cmd[@]}" 2>&1); then
+    fail "$agent upgrade failed"; echo "$out" | sed 's/^/    /'; return
+  fi
+  after=$(agent_version "$agent")
+  if [ "$before" != "$after" ]; then ok "$agent $before → $after"
+  else skip "$agent $after (up to date)"; fi
+}
+
 # Project dirs of a product's components, from its config.toml.
 product_projects() { sed -nE 's/^path *= *"(.*)"/\1/p' "$yaku_home/$1/config.toml"; }
 
@@ -60,6 +82,9 @@ cli_updated=0 yaku_updated=0
 echo "${BOLD}Upgrade${RESET}"
 upgrade shikiru-cli cli_updated
 upgrade shikiri-yaku yaku_updated
+upgrade_agent claude claude-code@latest update
+upgrade_agent codex codex update
+upgrade_agent muse muse-code ""
 
 if [ -n "$product" ]; then
   products=("$product")

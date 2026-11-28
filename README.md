@@ -6,4 +6,4 @@ Scripts that automate maintenance of [shikiru](https://github.com/ferrum-code-de
 
 | Script | Description |
 | --- | --- |
-| [`upgrade.sh`](scripts/upgrade.sh) | Upgrade `shikiru-cli` and `shikiri-yaku`, and restart only the instances affected by an update. [Details](docs/references/upgrade.md). |
+| [`upgrade.sh`](scripts/upgrade.sh) | Upgrade `shikiru-cli`, `shikiri-yaku` and the installed AI agents (`claude`, `codex`, `muse`), and restart only the instances affected by an update. [Details](docs/references/upgrade.md). |
