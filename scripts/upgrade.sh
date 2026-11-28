@@ -48,7 +48,8 @@ owned_by_cask() {
 
 # Upgrade an AI agent CLI if it is installed. The executable found on PATH decides the method: if it
 # belongs to <cask>, brew upgrades it; otherwise the agent's own <updater> subcommand (empty when it
-# has none) is used. Skips agents that are not installed.
+# has none) is used, and an installation matching neither is reported as unsupported and left alone.
+# Skips agents that are not installed.
 upgrade_agent() {
   local agent="$1" cask="$2" updater="$3" before after out bin
   local -a cmd
@@ -56,7 +57,7 @@ upgrade_agent() {
   before=$(agent_version "$agent")
   if [ -n "$cask" ] && owned_by_cask "$bin" "$cask"; then cmd=(brew upgrade --cask "$cask")
   elif [ -n "$updater" ]; then cmd=("$agent" "$updater")
-  else skip "$agent $before (no upgrade method)"; return; fi
+  else skip "$agent $before (unsupported installation, not upgraded)"; return; fi
   if ! out=$("${cmd[@]}" 2>&1); then
     fail "$agent upgrade failed"; echo "$out" | sed 's/^/    /'; return
   fi

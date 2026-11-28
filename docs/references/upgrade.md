@@ -35,8 +35,9 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 | --- | --- | --- |
 | `claude` | `brew upgrade --cask claude-code@latest` | `claude update` |
 | `codex` | `brew upgrade --cask codex` | `codex update` |
-| `muse` | `brew upgrade --cask muse-code` | skipped with `(no upgrade method)` |
+| `muse` | `brew upgrade --cask muse-code` | unsupported: reported and not upgraded |
 
+- **Support boundary for `muse`:** the supported installation method is its Homebrew cask (`muse-code`). A `muse` on `PATH` that is not from that cask is reported as `– muse <version> (unsupported installation, not upgraded)`. It is not treated as absent or up to date, and the script does not run any command on it.
 - "From Homebrew cask" means the executable's real path (symlinks resolved) is inside that cask's Caskroom directory (`$(brew --caskroom)/<cask>/`).
 - A mixed installation is handled by the executable on `PATH`. For example, if `claude` on `PATH` is a native install and the Homebrew cask is also present, the native `claude update` runs and the cask is left alone.
 - An agent that is not on `PATH` is skipped with `– <agent> (not installed)`.
@@ -80,5 +81,5 @@ Colors are used only when the output is a terminal.
 
 - Component paths are read from `config.toml` with `sed` and match only lines of the form `path = "..."`.
 - Agent versions are compared by the first line of `--version` output, so a change in that line counts as an upgrade.
-- Muse Code has no upgrade command of its own. A `muse` on `PATH` that is not from its Homebrew cask is skipped with a message. This is an open question, not a settled behavior.
+- `muse` is upgraded only when it comes from its Homebrew cask. Other `muse` installations are outside the supported set and are left unchanged.
 - The script exits with status 0 even if an individual step fails; check the `✘` lines.
