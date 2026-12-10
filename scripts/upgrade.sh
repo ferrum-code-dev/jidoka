@@ -71,7 +71,7 @@ wait_jobs() {
     [ "$any" = 0 ] && break
     if [ "$IS_TTY" = 1 ]; then
       [ "$extra" -gt 0 ] && label="$label (+$extra more)"
-      printf "\r%s %s" "${frames[$i]}" "$label"
+      printf "\r\033[K%s %s" "${frames[$i]}" "$label"
       i=$(( (i + 1) % 10 ))
     fi
     sleep 0.1
@@ -163,6 +163,22 @@ fi
 # rk: row kind (h header, job restart, skip); rr: header name, job index or
 # skip message; rl: result label of a restart job.
 declare -a rk=() rr=() rl=()
+
+# A project dir may appear in more than one product configuration; it is
+# restarted only once, and every product that lists it shows that result.
+# seen_projects/seen_job hold the restart job index per project dir;
+# job_for_project sets J_FOR to the job index for a project dir.
+declare -a seen_projects=() seen_job=()
+J_FOR=-1
+job_for_project() {
+  local project="$1" k
+  for ((k=0; k<${#seen_projects[@]}; k++)); do
+    if [ "${seen_projects[k]}" = "$project" ]; then J_FOR="${seen_job[k]}"; return; fi
+  done
+  J_FOR=${#J_LABEL[@]}
+  begin_job "shikiru $(basename "$project") restarting" shikiru --project "$project" restart --kill-session --force
+  seen_projects+=("$project"); seen_job+=("$J_FOR")
+}
 claimed=""
 for p in "${products[@]}"; do
   rk+=(h); rr+=("$p"); rl+=("")
@@ -171,9 +187,8 @@ for p in "${products[@]}"; do
   while IFS= read -r project; do
     [ -z "$project" ] && continue
     if [ "$cli_updated" = 1 ]; then
-      j=${#J_LABEL[@]}
-      begin_job "shikiru $(basename "$project") restarting" shikiru --project "$project" restart --kill-session --force
-      rk+=(job); rr+=("$j"); rl+=("shikiru $(basename "$project") restarted")
+      job_for_project "$project"
+      rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
     else
       rk+=(skip); rr+=("shikiru $(basename "$project") (no update)"); rl+=("")
     fi
@@ -195,9 +210,8 @@ if [ -z "$product" ]; then
     while IFS= read -r project; do
       [ -z "$project" ] && continue
       if [ "$cli_updated" = 1 ]; then
-        j=${#J_LABEL[@]}
-        begin_job "shikiru $(basename "$project") restarting" shikiru --project "$project" restart --kill-session --force
-        rk+=(job); rr+=("$j"); rl+=("shikiru $(basename "$project") restarted")
+        job_for_project "$project"
+        rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
       else
         rk+=(skip); rr+=("shikiru $(basename "$project") (no update)"); rl+=("")
       fi

@@ -27,6 +27,8 @@ Upgrades `shikiru-cli` and `shikiri-yaku` (installed as `uv` tools), upgrades th
 
 Steps within one category run concurrently: the two tool upgrades run together, the agent upgrades run together, and all the restarts run together. The restarts start only after the tool upgrades, because they depend on whether the tools updated, so restart results appear after the upgrade results. Steps that run a command print a progress line or spinner for that step.
 
+A project dir that appears in more than one product's config is still restarted only once; every product that lists it shows that result.
+
 ### AI agents
 
 The script upgrades the supported AI agents (`claude`, `codex`, `muse`). For each one, it compares the first line of `<agent> --version` before and after the upgrade.
