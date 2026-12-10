@@ -25,6 +25,10 @@ Upgrades `shikiru-cli` and `shikiri-yaku` (installed as `uv` tools), upgrades th
 5. If `shikiri-yaku` updated, each product's instance is restarted with `shikiri-yaku --product <name> service restart`.
 6. Tools that did not update are not restarted. Agent upgrades never trigger a restart.
 
+Steps within one category run concurrently: the two tool upgrades run together, the agent upgrades run together, and all the restarts run together. The restarts start only after the tool upgrades, because they depend on whether the tools updated, so restart results appear after the upgrade results. Steps that run a command print a progress line or spinner for that step.
+
+A project dir that appears in more than one product's config is still restarted only once; every product that lists it shows that result.
+
 ### AI agents
 
 The script upgrades the supported AI agents (`claude`, `codex`, `muse`). For each one, it compares the first line of `<agent> --version` before and after the upgrade.
@@ -50,26 +54,27 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 
 ## Output
 
-Each step that runs a command shows progress while the command runs. Output is grouped: an `Upgrade` section, then one section per product.
+Each step that runs a command shows progress while the command runs. Output is grouped: an `Upgrade` section, then one section per product. Steps of one category start together, so their progress lines appear together first; the result lines follow in the usual order.
 
-When the output is a terminal, progress is a spinner line that animates in place, such as `⠋ upgrading claude`, and is cleared when the step finishes, so only the result line remains. When the output is redirected (for example to a file), there is no spinner animation; instead the script prints a `… <step>` line before the command starts, so the redirect shows both the start and the result.
+When the output is a terminal, progress is a spinner line that animates in place, such as `⠋ upgrading claude`, and is cleared when the running steps finish, so only the result lines remain. The spinner starts at the left margin, like the result lines. When the output is redirected (for example to a file), there is no spinner animation; instead the script prints a `… <step>` line when each command starts, so the redirect shows both the start and the result.
 
 ```
 Upgrade
 … upgrading shikiru-cli
-✔ shikiru-cli v0.5.1 → v0.5.2
 … upgrading shikiri-yaku
+✔ shikiru-cli v0.5.1 → v0.5.2
 – shikiri-yaku v0.5.2 (up to date)
 … upgrading claude
-✔ claude 2.1.332 (Claude Code) → 2.1.340 (Claude Code)
 … upgrading codex
+✔ claude 2.1.332 (Claude Code) → 2.1.340 (Claude Code)
 – codex codex-cli 0.172.0 (up to date)
 – muse (not installed)
 
-ferrumcode
 … shikiru ferrumcode.dev restarting
-✔ shikiru ferrumcode.dev restarted
 … shikiru shikiru restarting
+
+ferrumcode
+✔ shikiru ferrumcode.dev restarted
 ✘ shikiru shikiru restarted
     <command output>
 – shikiri-yaku (no update)
