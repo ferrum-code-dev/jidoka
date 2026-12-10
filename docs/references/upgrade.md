@@ -50,26 +50,39 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 
 ## Output
 
-Output is grouped: an `Upgrade` section, then one section per product.
+Each step that runs a command shows progress while the command runs. Output is grouped: an `Upgrade` section, then one section per product.
+
+When the output is a terminal, progress is a spinner line that animates in place, such as `⠋ upgrading claude`, and is cleared when the step finishes, so only the result line remains. When the output is redirected (for example to a file), there is no spinner animation; instead the script prints a `… <step>` line before the command starts, so the redirect shows both the start and the result.
 
 ```
 Upgrade
+… upgrading shikiru-cli
 ✔ shikiru-cli v0.5.1 → v0.5.2
+… upgrading shikiri-yaku
 – shikiri-yaku v0.5.2 (up to date)
+… upgrading claude
 ✔ claude 2.1.332 (Claude Code) → 2.1.340 (Claude Code)
+… upgrading codex
 – codex codex-cli 0.172.0 (up to date)
 – muse (not installed)
 
 ferrumcode
+… shikiru ferrumcode.dev restarting
 ✔ shikiru ferrumcode.dev restarted
+… shikiru shikiru restarting
 ✘ shikiru shikiru restarted
     <command output>
 – shikiri-yaku (no update)
 ```
 
+Steps that run a command print a progress line or spinner for that step: `… upgrading <tool>`, `… upgrading <agent>`, or `… <project> restarting`.
+
 - `✔` (green): the step succeeded.
 - `✘` (red): the step failed; the command output follows, indented.
 - `–` (dim): the step was skipped because there was no update.
+- `…` (or a spinner `⠋`–`⠏` on a terminal): the step is running.
+
+Steps that run no command — an agent that is not installed or unsupported, and a restart skipped for no update — print no progress line. A tool check always runs, so it always prints a progress line even when the tool is up to date.
 
 Colors are used only when the output is a terminal.
 

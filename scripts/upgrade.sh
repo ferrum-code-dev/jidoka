@@ -9,6 +9,9 @@ yaku_home="$HOME/.shikiri-yaku"
 
 if [ -t 1 ]; then
   GREEN=$'\033[32m'; RED=$'\033[31m'; DIM=$'\033[2m'; BOLD=$'\033[1m'; CYAN=$'\033[36m'; RESET=$'\033[0m'
+  IS_TTY=1
+else
+  IS_TTY=0
 fi
 ok()   { echo "${GREEN}✔${RESET} $*"; }
 fail() { echo "${RED}✘${RESET} $*"; }
@@ -16,18 +19,55 @@ skip() { echo "${DIM}– $*${RESET}"; }
 
 version() { uv tool list 2>/dev/null | grep -E "^$1 " | awk '{print $2}'; }
 
+# Run a command for a step; show progress while it runs, capture its
+# output so it can be shown on failure. Sets CAPTURED and RUN_STATUS.
+# On a terminal, progress is a spinner animating in place and cleared before
+# the result line. When redirected, progress is a newline "… <label>" line so
+# the file shows both the start and the result.
+CAPTURED=""; RUN_STATUS=0
+run_captured() {
+  local label="$1"; shift
+  local tmp pid i
+  if [ "$IS_TTY" = 1 ] && tmp=$(mktemp) && [ -n "$tmp" ]; then
+    "$@" >"$tmp" 2>&1 &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null; rm -f "$tmp"; exit 130' INT TERM
+    local -a frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+    i=0
+    while kill -0 "$pid" 2>/dev/null; do
+      printf "\r  %s %s" "${frames[$i]}" "$label"
+      i=$(( (i + 1) % 10 ))
+      sleep 0.1
+    done
+    wait "$pid" 2>/dev/null
+    RUN_STATUS=$?
+    trap - INT TERM
+    printf "\r\033[K"
+    CAPTURED=$(cat "$tmp")
+    rm -f "$tmp"
+  else
+    printf "… %s\n" "$label"
+    CAPTURED=$("$@" 2>&1)
+    RUN_STATUS=$?
+  fi
+}
+
 # Run a command quietly; print ok/fail line, and the command output on failure.
 run() {
-  local label="$1" out; shift
-  if out=$("$@" 2>&1); then ok "$label"; else fail "$label"; echo "$out" | sed 's/^/    /'; fi
+  local label="$1" plabel; shift
+  plabel="$label"
+  case "$label" in *restarted) plabel="${label%restarted}restarting" ;; esac
+  run_captured "$plabel" "$@"
+  if [ "$RUN_STATUS" = 0 ]; then ok "$label"; else fail "$label"; echo "$CAPTURED" | sed 's/^/    /'; fi
 }
 
 # Upgrade a uv tool; sets <var> to 1 if its version changed.
 upgrade() {
-  local tool="$1" var="$2" before after out
+  local tool="$1" var="$2" before after
   before=$(version "$tool")
-  if ! out=$(uv tool upgrade "$tool" 2>&1); then
-    fail "$tool upgrade failed"; echo "$out" | sed 's/^/    /'; return
+  run_captured "upgrading $tool" uv tool upgrade "$tool"
+  if [ "$RUN_STATUS" != 0 ]; then
+    fail "$tool upgrade failed"; echo "$CAPTURED" | sed 's/^/    /'; return
   fi
   after=$(version "$tool")
   if [ "$before" != "$after" ]; then ok "$tool $before → $after"; printf -v "$var" 1
@@ -51,15 +91,16 @@ owned_by_cask() {
 # has none) is used, and an installation matching neither is reported as unsupported and left alone.
 # Skips agents that are not installed.
 upgrade_agent() {
-  local agent="$1" cask="$2" updater="$3" before after out bin
+  local agent="$1" cask="$2" updater="$3" before after bin
   local -a cmd
   bin=$(command -v "$agent" 2>/dev/null) || { skip "$agent (not installed)"; return; }
   before=$(agent_version "$agent")
   if [ -n "$cask" ] && owned_by_cask "$bin" "$cask"; then cmd=(brew upgrade --cask "$cask")
   elif [ -n "$updater" ]; then cmd=("$agent" "$updater")
   else skip "$agent $before (unsupported installation, not upgraded)"; return; fi
-  if ! out=$("${cmd[@]}" 2>&1); then
-    fail "$agent upgrade failed"; echo "$out" | sed 's/^/    /'; return
+  run_captured "upgrading $agent" "${cmd[@]}"
+  if [ "$RUN_STATUS" != 0 ]; then
+    fail "$agent upgrade failed"; echo "$CAPTURED" | sed 's/^/    /'; return
   fi
   after=$(agent_version "$agent")
   if [ "$before" != "$after" ]; then ok "$agent $before → $after"
