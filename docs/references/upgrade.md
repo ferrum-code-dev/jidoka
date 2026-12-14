@@ -5,12 +5,13 @@ Upgrades `shikiru-cli` and `shikiri-yaku` (installed as `uv` tools), upgrades th
 ## Usage
 
 ```
-./scripts/upgrade.sh [product]
+./scripts/upgrade.sh [--no-agents] [product]
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `product` (optional) | Name of a shikiri-yaku product, i.e. a directory under `~/.shikiri-yaku` that contains `config.toml`. |
+| `--no-agents` | Skip all AI agent checks and upgrades. May appear before or after `product`. |
 
 - **With `product`:** limits restarts to that product's shikiru projects and shikiri-yaku service.
 - **Without `product`:** a shikiri-yaku version change triggers a service restart for every directory under `~/.shikiri-yaku` containing `config.toml`. A shikiru-cli version change triggers restarts for the projects listed below.
@@ -51,20 +52,22 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 ### Which shikiru projects are restarted
 
 - **Product given:** the component paths (`[[components]]` → `path`) from `~/.shikiri-yaku/<product>/config.toml`.
-- **No product:** the component paths of every product, plus any other project visible in a local Shikiru tmux session with a live engine (shown under `(no product)`). The script reads `SHIKIRU_PROJECT_DIR` from the session and checks whether the engine holds `.shikiru/engine.lock`. Discovery works before the project's database schema is migrated. Configured projects are eligible even if their engine is down. When shikiru-cli stays at the same version, each discovered project is reported as `(no update)`.
+- **No product:** the component paths of every product, plus any other project visible in a local Shikiru tmux session with a live engine (shown under `standalone`). The script reads `SHIKIRU_PROJECT_DIR` from the session and checks whether the engine holds `.shikiru/engine.lock`. Discovery works before the project's database schema is migrated. Configured projects are eligible even if their engine is down. When shikiru-cli stays at the same version, each discovered project is reported as `(no update)`.
 
 ## Output
 
-Each step that runs a command shows progress while the command runs. Output is grouped: an `Upgrade` section, then one section per product. Steps of one category start together, so their progress lines appear together first; the result lines follow in the usual order.
+Each step that runs a command shows progress while the command runs. Output is grouped under `tools` and `agents`, then one section per product. With `--no-agents`, the agents section is omitted. Steps of one category start together, so their progress lines appear together first; the result lines follow in the usual order.
 
 When the output is a terminal, progress is a spinner line that animates in place, such as `⠋ upgrading claude`, and is cleared when the running steps finish, so only the result lines remain. The spinner starts at the left margin, like the result lines. When the output is redirected (for example to a file), there is no spinner animation; instead the script prints a `… <step>` line when each command starts, so the redirect shows both the start and the result.
 
 ```
-Upgrade
+tools
 … upgrading shikiru-cli
 … upgrading shikiri-yaku
 ✔ shikiru-cli v0.5.1 → v0.5.2
 – shikiri-yaku v0.5.2 (up to date)
+
+agents
 … upgrading claude
 … upgrading codex
 ✔ claude 2.1.332 (Claude Code) → 2.1.340 (Claude Code)
@@ -75,7 +78,7 @@ Upgrade
 … shikiru ferrumcode.dev restarting
 … shikiru shikiru restarting
 
-ferrumcode
+product: ferrumcode
 ✔ shikiru ferrumcode.dev restarted
 ✘ shikiru shikiru restarted
     <command output>

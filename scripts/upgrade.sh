@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: upgrade.sh [product]
+# Usage: upgrade.sh [--no-agents] [product]
 #   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse, agy).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
 #   product omitted: restart configured shikiru projects, other live tmux-backed
@@ -9,7 +9,21 @@
 #   agent upgrades, and the restarts. Restarts start only after the tool
 #   upgrades, because they depend on whether the tools updated.
 
-product="$1"
+product=""
+no_agents=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-agents) no_agents=1 ;;
+    -*) echo "Unknown option: $arg" >&2; exit 1 ;;
+    *)
+      if [ -n "$product" ]; then
+        echo "Usage: upgrade.sh [--no-agents] [product]" >&2
+        exit 1
+      fi
+      product="$arg"
+      ;;
+  esac
+done
 yaku_home="$HOME/.shikiri-yaku"
 
 if [ -t 1 ]; then
@@ -98,7 +112,7 @@ tools=(shikiru-cli shikiri-yaku)
 tool_vars=(cli_updated yaku_updated)
 tool_before=()
 cli_updated=0 yaku_updated=0
-echo "${BOLD}Upgrade${RESET}"
+echo "${BOLD}${CYAN}tools${RESET}"
 for ((i=0; i<${#tools[@]}; i++)); do
   tool_before[i]=$(version "${tools[$i]}")
   begin_job "upgrading ${tools[i]}" uv tool upgrade "${tools[i]}"
@@ -116,6 +130,9 @@ done
 reset_jobs
 
 # Upgrade the AI agents concurrently.
+if [ "$no_agents" = 0 ]; then
+echo
+echo "${BOLD}${CYAN}agents${RESET}"
 agents=(claude codex muse agy)
 agent_casks=(claude-code@latest codex muse-code antigravity-cli)
 agent_updaters=(update update "" update)
@@ -145,6 +162,7 @@ for ((i=0; i<${#agents[@]}; i++)); do
   else skip "$agent $after (up to date)"; fi
 done
 reset_jobs
+fi
 
 # Project dirs of a product's components, from its config.toml.
 product_projects() { sed -nE 's/^path *= *"(.*)"/\1/p' "$yaku_home/$1/config.toml"; }
@@ -246,7 +264,7 @@ job_for_project() {
 }
 claimed=""
 for p in "${products[@]}"; do
-  rk+=(h); rr+=("$p"); rl+=("")
+  rk+=(h); rr+=("product: $p"); rl+=("")
   projects=$(product_projects "$p")
   claimed+="$projects"$'\n'
   while IFS= read -r project; do
@@ -271,7 +289,7 @@ done
 if [ -n "$discovered" ]; then
   others=$(printf '%s\n' "$discovered" | grep -vxFf <(printf '%s' "$claimed"))
   if [ -n "$others" ]; then
-    rk+=(h); rr+=("(no product)"); rl+=("")
+    rk+=(h); rr+=("standalone"); rl+=("")
     while IFS= read -r project; do
       [ -z "$project" ] && continue
       if [ "$cli_updated" = 1 ]; then
