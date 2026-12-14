@@ -51,7 +51,7 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 ### Which shikiru projects are restarted
 
 - **Product given:** the component paths (`[[components]]` → `path`) from `~/.shikiri-yaku/<product>/config.toml`.
-- **No product:** the component paths of every product, plus any other project visible in a local Shikiru tmux session with a live engine (shown under `(no product)`). The script reads `SHIKIRU_PROJECT_DIR` from the session and checks whether the engine holds `.shikiru/engine.lock`. Discovery works before the project's database schema is migrated. Configured projects are eligible even if their engine is down. Standalone projects require both a visible session and a held engine lock.
+- **No product:** the component paths of every product, plus any other project visible in a local Shikiru tmux session with a live engine (shown under `(no product)`). The script reads `SHIKIRU_PROJECT_DIR` from the session and checks whether the engine holds `.shikiru/engine.lock`. Discovery works before the project's database schema is migrated. Configured projects are eligible even if their engine is down. When shikiru-cli stays at the same version, each discovered project is reported as `(no update)`.
 
 ## Output
 

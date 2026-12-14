@@ -219,7 +219,7 @@ fi
 # Discover before launching any restarts. Keep projects from readable sessions
 # even if another session fails to inspect.
 discovered=""
-if [ -z "$product" ] && [ "$cli_updated" = 1 ]; then
+if [ -z "$product" ]; then
   discovered=$(running_projects) || fail "Shikiru discovery incomplete"
 fi
 
@@ -274,8 +274,12 @@ if [ -n "$discovered" ]; then
     rk+=(h); rr+=("(no product)"); rl+=("")
     while IFS= read -r project; do
       [ -z "$project" ] && continue
-      job_for_project "$project"
-      rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
+      if [ "$cli_updated" = 1 ]; then
+        job_for_project "$project"
+        rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
+      else
+        rk+=(skip); rr+=("shikiru $(basename "$project") (no update)"); rl+=("")
+      fi
     done <<< "$others"
   fi
 fi
