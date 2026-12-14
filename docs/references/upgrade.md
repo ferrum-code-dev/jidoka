@@ -12,8 +12,8 @@ Upgrades `shikiru-cli` and `shikiri-yaku` (installed as `uv` tools), upgrades th
 | --- | --- |
 | `product` (optional) | Name of a shikiri-yaku product, i.e. a directory under `~/.shikiri-yaku` that contains `config.toml`. |
 
-- **With `product`:** restarts only that product's shikiru projects and its shikiri-yaku instance.
-- **Without `product`:** restarts all running shikiru projects and the shikiri-yaku instance of every product under `~/.shikiri-yaku`.
+- **With `product`:** limits restarts to that product's shikiru projects and shikiri-yaku service.
+- **Without `product`:** a shikiri-yaku version change triggers a service restart for every directory under `~/.shikiri-yaku` containing `config.toml`. A shikiru-cli version change triggers restarts for the projects listed below.
 - An unknown product name prints an error and exits with status 1 before anything is upgraded.
 
 ## Behavior
@@ -50,7 +50,7 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 ### Which shikiru projects are restarted
 
 - **Product given:** the component paths (`[[components]]` → `path`) from `~/.shikiri-yaku/<product>/config.toml`.
-- **No product:** the component paths of every product, plus every other running shikiru project reported by `shikiru ls --json` (shown under `(no product)`). Projects whose engine is down are skipped, so they are not started by this script.
+- **No product:** the component paths of every product, plus any other project visible in a local Shikiru tmux session with a live engine (shown under `(no product)`). The script reads `SHIKIRU_PROJECT_DIR` from the session and checks whether the engine holds `.shikiru/engine.lock`. Discovery works before the project's database schema is migrated. Configured projects are eligible even if their engine is down. Standalone projects require both a visible session and a held engine lock.
 
 ## Output
 
@@ -93,7 +93,7 @@ Colors are used only when the output is a terminal.
 
 ## Requirements
 
-`uv`, `shikiru`, `shikiri-yaku`, `jq`, and a POSIX userland (`sed`, `awk`, `grep`) with `bash`. The agents are optional; `brew` is needed only for agents installed via Homebrew.
+`uv`, `shikiru`, `shikiri-yaku`, and a POSIX userland (`sed`, `awk`, `grep`) with `bash`. Standalone project discovery requires `tmux` and `python3`. The agents are optional. `brew` is needed only for agents installed via Homebrew.
 
 ## Limitations
 

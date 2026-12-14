@@ -2,7 +2,8 @@
 # Usage: upgrade.sh [product]
 #   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
-#   product omitted: restart all running shikiru projects and all shikiri-yaku instances
+#   product omitted: restart configured shikiru projects, other live tmux-backed
+#                    shikiru projects, and every configured shikiri-yaku instance
 #
 #   Steps run concurrently within each category: the tool upgrades, the
 #   agent upgrades, and the restarts. Restarts start only after the tool
@@ -148,14 +149,78 @@ reset_jobs
 # Project dirs of a product's components, from its config.toml.
 product_projects() { sed -nE 's/^path *= *"(.*)"/\1/p' "$yaku_home/$1/config.toml"; }
 
-# Project dirs of all running shikiru engines on this host.
-running_projects() { shikiru ls --json | jq -r '.[] | select(.engine_state == "up") | .project_dir'; }
+# Discover live engines from tmux without opening a project's state database.
+running_projects() {
+  LC_ALL=C python3 - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+try:
+    sessions = subprocess.run(
+        ["tmux", "-u", "list-sessions", "-F", "#{session_id} #{session_name}"],
+        capture_output=True, text=True, errors="surrogateescape",
+    )
+except OSError as error:
+    sys.exit(str(error))
+
+if sessions.returncode:
+    error = sessions.stderr.strip()
+    if error.startswith("no server running on ") or (
+        error.startswith("error connecting to ") and error.endswith("(No such file or directory)")
+    ):
+        sys.exit(0)
+    sys.exit(error or f"tmux list-sessions exited with status {sessions.returncode}")
+
+failed = False
+for row in sessions.stdout.splitlines():
+    session_id, _, name = row.partition(" ")
+    if not name.startswith("[shikiru] "):
+        continue
+    result = subprocess.run(
+        ["tmux", "-u", "show-environment", "-t", session_id, "SHIKIRU_PROJECT_DIR"],
+        capture_output=True, text=True, errors="surrogateescape",
+    )
+    key, _, project = result.stdout.rstrip("\n").partition("=")
+    if (
+        result.returncode
+        or key != "SHIKIRU_PROJECT_DIR"
+        or not os.path.isabs(project)
+        or "\n" in project
+    ):
+        detail = result.stderr.strip() or "missing or invalid SHIKIRU_PROJECT_DIR"
+        print(f"{name}: {detail}", file=sys.stderr)
+        failed = True
+        continue
+    try:
+        with (Path(project) / ".shikiru" / "engine.lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print(project)
+    except FileNotFoundError:
+        continue
+    except OSError as error:
+        print(f"{name}: {error}", file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PY
+}
 
 if [ -n "$product" ]; then
   products=("$product")
 else
   products=()
   for dir in "$yaku_home"/*/; do [ -f "${dir}config.toml" ] && products+=("$(basename "$dir")"); done
+fi
+
+# Discover before launching any restarts. Keep projects from readable sessions
+# even if another session fails to inspect.
+discovered=""
+if [ -z "$product" ] && [ "$cli_updated" = 1 ]; then
+  discovered=$(running_projects) || fail "Shikiru discovery incomplete"
 fi
 
 # Restart steps (shikiru projects and shikiri-yaku instances) are collected
@@ -202,19 +267,15 @@ for p in "${products[@]}"; do
   fi
 done
 
-# Running projects that belong to no product (only when no product was requested).
-if [ -z "$product" ]; then
-  others=$(running_projects | grep -vxFf <(echo "$claimed") )
+# Running projects that belong to no product.
+if [ -n "$discovered" ]; then
+  others=$(printf '%s\n' "$discovered" | grep -vxFf <(printf '%s' "$claimed"))
   if [ -n "$others" ]; then
     rk+=(h); rr+=("(no product)"); rl+=("")
     while IFS= read -r project; do
       [ -z "$project" ] && continue
-      if [ "$cli_updated" = 1 ]; then
-        job_for_project "$project"
-        rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
-      else
-        rk+=(skip); rr+=("shikiru $(basename "$project") (no update)"); rl+=("")
-      fi
+      job_for_project "$project"
+      rk+=(job); rr+=("$J_FOR"); rl+=("shikiru $(basename "$project") restarted")
     done <<< "$others"
   fi
 fi
