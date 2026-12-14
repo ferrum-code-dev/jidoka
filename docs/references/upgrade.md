@@ -31,7 +31,7 @@ A project dir that appears in more than one product's config is still restarted 
 
 ### AI agents
 
-The script upgrades the supported AI agents (`claude`, `codex`, `muse`). For each one, it compares the first line of `<agent> --version` before and after the upgrade.
+The script upgrades the supported AI agents (`claude`, `codex`, `muse`, `agy`). For each one, it compares the first line of `<agent> --version` before and after the upgrade.
 
 The executable that the shell finds on `PATH` (`command -v <agent>`) decides how it is upgraded. The upgrade method follows that executable, not whatever else is installed:
 
@@ -40,6 +40,7 @@ The executable that the shell finds on `PATH` (`command -v <agent>`) decides how
 | `claude` | `brew upgrade --cask claude-code@latest` | `claude update` |
 | `codex` | `brew upgrade --cask codex` | `codex update` |
 | `muse` | `brew upgrade --cask muse-code` | unsupported: reported and not upgraded |
+| `agy` | `brew upgrade --cask antigravity-cli` | `agy update` |
 
 - **Support boundary for `muse`:** the supported installation method is its Homebrew cask (`muse-code`). A `muse` on `PATH` that is not from that cask is reported as `– muse <version> (unsupported installation, not upgraded)`. It is not treated as absent or up to date, and the script does not run any command on it.
 - "From Homebrew cask" means the executable's real path (symlinks resolved) is inside that cask's Caskroom directory (`$(brew --caskroom)/<cask>/`).
@@ -69,6 +70,7 @@ Upgrade
 ✔ claude 2.1.332 (Claude Code) → 2.1.340 (Claude Code)
 – codex codex-cli 0.172.0 (up to date)
 – muse (not installed)
+– agy (not installed)
 
 … shikiru ferrumcode.dev restarting
 … shikiru shikiru restarting

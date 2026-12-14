@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: upgrade.sh [product]
-#   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse).
+#   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse, agy).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
 #   product omitted: restart configured shikiru projects, other live tmux-backed
 #                    shikiru projects, and every configured shikiri-yaku instance
@@ -116,9 +116,9 @@ done
 reset_jobs
 
 # Upgrade the AI agents concurrently.
-agents=(claude codex muse)
-agent_casks=(claude-code@latest codex muse-code)
-agent_updaters=(update update "")
+agents=(claude codex muse agy)
+agent_casks=(claude-code@latest codex muse-code antigravity-cli)
+agent_updaters=(update update "" update)
 agent_before=(); agent_skip=(); agent_job=()
 for ((i=0; i<${#agents[@]}; i++)); do
   agent="${agents[i]}"; cask="${agent_casks[i]}"; updater="${agent_updaters[i]}"
