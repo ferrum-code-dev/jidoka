@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: upgrade.sh [--no-agents] [product]
+# Usage: jidoka upgrade [--no-agents] [product]
 #   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse, agy).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
 #   product omitted: restart configured shikiru projects, other live tmux-backed
@@ -17,7 +17,7 @@ for arg in "$@"; do
     -*) echo "Unknown option: $arg" >&2; exit 1 ;;
     *)
       if [ -n "$product" ]; then
-        echo "Usage: upgrade.sh [--no-agents] [product]" >&2
+        echo "Usage: jidoka upgrade [--no-agents] [product]" >&2
         exit 1
       fi
       product="$arg"
