@@ -1,4 +1,4 @@
-# jido-ka (自動化)
+# jidoka (自動化)
 
 Scripts that automate maintenance of [shikiru](https://github.com/ferrum-code-dev/shikiru) and [shikiri-yaku](https://github.com/ferrum-code-dev/shikiri-yaku) installations on a host: upgrading the tools, restarting their instances, and similar routine chores.
 
