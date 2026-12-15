@@ -25,6 +25,7 @@ An unknown `product` exits with status 1 before anything is upgraded.
 4. If `shikiri-yaku` changed, restart its instances.
 
 - A tool counts as updated only if its version changed.
+- A tool missing from `uv tool list` is skipped as `(not installed)`.
 - Steps in one category run in parallel.
 - An agent upgrade restarts nothing.
 
@@ -66,7 +67,8 @@ The executable on `PATH` decides how an agent upgrades.
 
 ## Requirements
 
-- `uv`, `shikiru`, `shikiri-yaku`, `bash`
+- `uv` (exits 1 if missing), `bash`
+- `shikiru`, `shikiri-yaku` (optional)
 - `tmux` and `python3` for standalone discovery
 - `brew` for cask agents
 

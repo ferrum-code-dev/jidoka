@@ -114,18 +114,23 @@ fi
 # Upgrade the uv tools concurrently; sets <var> to 1 if its version changed.
 tools=(shikiru-cli shikiri-yaku)
 tool_vars=(cli_updated yaku_updated)
-tool_before=()
+tool_before=(); tool_job=()
 cli_updated=0 yaku_updated=0
+command -v uv >/dev/null || { fail "uv not found"; exit 1; }
 echo "${BOLD}${CYAN}tools${RESET}"
 for ((i=0; i<${#tools[@]}; i++)); do
   tool_before[i]=$(version "${tools[$i]}")
+  tool_job[i]=-1
+  [ -n "${tool_before[i]}" ] || continue
+  tool_job[i]=${#J_LABEL[@]}
   begin_job "upgrading ${tools[i]}" uv tool upgrade "${tools[i]}"
 done
 wait_jobs
 for ((i=0; i<${#tools[@]}; i++)); do
-  tool="${tools[i]}"
-  if [ "${J_STATUS[i]}" != 0 ]; then
-    fail "$tool upgrade failed"; echo "${J_CAPTURED[i]}" | sed 's/^/    /'; continue
+  tool="${tools[i]}"; j="${tool_job[i]}"
+  if [ "$j" = -1 ]; then skip "$tool (not installed)"; continue; fi
+  if [ "${J_STATUS[j]}" != 0 ]; then
+    fail "$tool upgrade failed"; echo "${J_CAPTURED[j]}" | sed 's/^/    /'; continue
   fi
   after=$(version "$tool")
   if [ "${tool_before[i]}" != "$after" ]; then ok "$tool ${tool_before[i]} → $after"; printf -v "${tool_vars[i]}" 1
