@@ -1,5 +1,9 @@
 #!/bin/bash
+# Upgrade tools and AI agents, restart what changed.
 # Usage: jidoka upgrade [--no-agents] [product]
+#   --no-agents  skip the AI agents
+#   product      restart only that product's instances
+#
 #   Upgrades shikiru-cli, shikiri-yaku and the installed AI agents (claude, codex, muse, agy).
 #   product given:   restart only that product's shikiru projects and shikiri-yaku instance
 #   product omitted: restart configured shikiru projects, other live tmux-backed

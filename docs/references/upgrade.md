@@ -13,6 +13,8 @@ jidoka upgrade [--no-agents] [product]
 | `product` | A directory under `~/.shikiri-yaku` with a `config.toml`. Limits restarts to it. |
 | `--no-agents` | Skip the agents. |
 
+`jidoka upgrade --help` prints this usage and runs nothing.
+
 An unknown `product` exits with status 1 before anything is upgraded.
 
 ## Steps

@@ -18,7 +18,7 @@ Update with `uv tool upgrade jidoka`.
 | --- | --- |
 | [`jidoka upgrade`](docs/references/upgrade.md) | Upgrade the tools and AI agents. Restart what changed. |
 
-Run `jidoka --help` to list commands.
+Run `jidoka --help` to list commands, `jidoka <command> --help` for usage.
 
 ## License
 
