@@ -136,6 +136,33 @@ class Sandbox:
         os.symlink(packages / "current" / "bin" / "codex", local_bin / "codex")
         return real
 
+    def muse_native(self):
+        """Official Muse launcher layout with its versioned binary and state."""
+        install_dir = self.home / ".local" / "bin"
+        install_dir.mkdir(parents=True, exist_ok=True)
+        if install_dir not in self.bin_dirs:
+            self.bin_dirs.append(install_dir)
+        version = "1.4.28-R4161.1"
+        (install_dir / ".muse-version").write_text(version + "\n")
+        self.write(install_dir / f"muse-bin-{version}", "#!/bin/bash\nexit 0\n")
+        self.write(install_dir / "muse", textwrap.dedent("""\
+            #!/usr/bin/env bash
+            # Official launcher markers: MUSE_SYNC_UPDATE and MUSE_LAUNCHER_INSTALL
+            if [ "${MUSE_SYNC_UPDATE:-0}" = 1 ]; then
+              echo "muse synchronous update" >> "$T5_LOG"
+              echo 2.0 > "$T5_VERDIR/muse"
+              exit 0
+            fi
+            if [ "$1" = --version ]; then
+              if [ "${MUSE_NO_AUTO_UPDATE:-0}" != 1 ]; then
+                echo "muse background update" >> "$T5_LOG"
+              fi
+              cat "$T5_VERDIR/muse"
+              exit 0
+            fi
+            exit 0
+            """))
+
     def dpkg_text(self, path, text):
         """Record one dpkg-query -S output line for `path`."""
         with self.dpkg_db.open("a") as db:
@@ -203,11 +230,28 @@ class Detection(AgentUpgrade):
         self.assertNotIn("brew upgrade", "\n".join(log))
         self.assertIn("✔ codex 1.0 → 2.0", out)
 
+    def test_verified_muse_launcher_uses_its_synchronous_updater(self):
+        self.box.muse_native()
+        code, out, log = self.box.run()
+        self.assertEqual(code, 0)
+        self.assertIn("muse synchronous update", log)
+        self.assertIn("✔ muse 1.0 → 2.0", out)
+
+    def test_unverified_muse_at_default_path_is_skipped(self):
+        self.box.muse_native()
+        install_dir = self.box.bin_dirs[-1]
+        (install_dir / ".muse-version").unlink()
+        _, out, log = self.box.run()
+        self.assertNotIn("muse update", log)
+        self.assertNotIn("muse synchronous update", log)
+        self.assertNotIn("muse background update", log)
+        self.assertIn(f"unknown installation at {install_dir / 'muse'}", out)
+
     def test_codex_release_without_manifest_is_skipped(self):
         self.box.codex_standalone(manifest=False)
         _, out, log = self.box.run()
         self.assertNotIn("codex update", log)
-        self.assertIn("codex 1.0 (unknown installation at", out)
+        self.assertIn("codex (unknown installation at", out)
 
     def test_codex_nested_release_path_is_skipped(self):
         self.box.codex_standalone(release="nested/0.177.4")
@@ -223,25 +267,34 @@ class Detection(AgentUpgrade):
         os.symlink(real, bin_dir / "codex")
         _, out, log = self.box.run()
         self.assertNotIn("codex update", log)
-        self.assertIn(f"codex 1.0 (unknown installation at {bin_dir / 'codex'}", out)
+        self.assertIn(f"codex (unknown installation at {bin_dir / 'codex'}", out)
         self.assertIn("rerun the standalone installer", out)
 
-    def test_agy_in_local_bin_uses_agy_update(self):
+    def test_agy_in_local_bin_without_provenance_is_skipped(self):
         local_bin = self.box.home / ".local" / "bin"
         local_bin.mkdir(parents=True)
         self.box.agent(local_bin / "agy", "agy")
         self.box.bin_dirs.append(local_bin)
         _, out, log = self.box.run()
-        self.assertIn("agy update", log)
-        self.assertIn("✔ agy 1.0 → 2.0", out)
+        self.assertNotIn("agy update", log)
+        self.assertIn(f"unknown installation at {local_bin / 'agy'}", out)
+        self.assertIn("if that was Google's installer, run agy update", out)
 
     def test_agy_in_an_ide_directory_is_skipped(self):
         real = self.box.agent(self.box.root / "IDE" / "bin" / "agy", "agy")
         os.symlink(real, self.box.bin_dir() / "agy")
         _, out, log = self.box.run()
         self.assertNotIn("agy update", log)
-        self.assertIn("agy 1.0 (unknown installation at", out)
-        self.assertIn("rerun its installer into ~/.local/bin", out)
+        self.assertIn("agy (unknown installation at", out)
+        self.assertIn("use the method that installed it", out)
+
+    def test_agy_homebrew_cask_remains_supported(self):
+        target = self.box.agent(
+            self.box.caskroom / "antigravity-cli" / "1.5.22" / "agy", "agy")
+        os.symlink(target, self.box.bin_dir() / "agy")
+        _, _, log = self.box.run()
+        self.assertIn("brew upgrade --cask antigravity-cli", log)
+        self.assertNotIn("agy update", log)
 
     def test_agy_symlinked_out_of_local_bin_is_skipped(self):
         local_bin = self.box.home / ".local" / "bin"
@@ -253,12 +306,39 @@ class Detection(AgentUpgrade):
         self.assertNotIn("agy update", log)
         self.assertIn("unknown installation", out)
 
+    def test_agy_hard_link_at_default_path_is_skipped(self):
+        source = self.box.agent(self.box.root / "IDE" / "bin" / "agy", "agy")
+        local_bin = self.box.home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        os.link(source, local_bin / "agy")
+        self.box.bin_dirs.append(local_bin)
+        _, out, log = self.box.run()
+        self.assertNotIn("agy update", log)
+        self.assertIn(f"unknown installation at {local_bin / 'agy'}", out)
+
+    def test_unknown_agy_is_not_run_to_read_its_version(self):
+        real = self.box.root / "unmanaged" / "agy"
+        self.box.write(real, '#!/bin/bash\necho "agy --version" >> "$T5_LOG"\n')
+        os.symlink(real, self.box.bin_dir() / "agy")
+        _, out, log = self.box.run()
+        self.assertFalse([line for line in log if line.startswith("agy")])
+        self.assertIn("unknown installation", out)
+
     def test_npm_codex_uses_npm_install_not_codex_update(self):
         real = self.box.agent(self.box.npm_root / "@openai" / "codex" / "bin" / "codex.js", "codex")
         os.symlink(real, self.box.bin_dir() / "codex")
         _, _, log = self.box.run()
         self.assertIn("npm install -g @openai/codex@latest", log)
         self.assertNotIn("codex update", log)
+
+    def test_npm_package_in_another_prefix_is_skipped(self):
+        real = self.box.agent(
+            self.box.root / "other-npm" / "lib" / "node_modules" / "@openai" / "codex" / "bin" / "codex.js",
+            "codex")
+        os.symlink(real, self.box.bin_dir() / "codex")
+        _, out, log = self.box.run()
+        self.assertFalse([line for line in log if line.startswith("npm install")])
+        self.assertIn("codex (unknown installation at", out)
 
     def test_npm_claude_uses_npm_install(self):
         real = self.box.agent(
@@ -286,7 +366,7 @@ class Detection(AgentUpgrade):
         code, out, log = self.box.run()
         self.assertEqual(code, 0)
         self.assertNotIn("claude update", log)
-        self.assertIn("claude 1.0 (unknown installation at", out)
+        self.assertIn("claude (unknown installation at", out)
         self.assertIn("not upgraded", out)
 
     def test_claude_outside_versions_directory_is_skipped(self):
@@ -294,7 +374,7 @@ class Detection(AgentUpgrade):
         os.symlink(real, self.box.bin_dir() / "claude")
         _, out, log = self.box.run()
         self.assertNotIn("claude update", log)
-        self.assertIn("claude 1.0 (unknown installation at", out)
+        self.assertIn("claude (unknown installation at", out)
 
     def test_muse_is_cask_only(self):
         cask = self.box.agent(self.box.caskroom / "muse-code" / "1.4" / "muse-aarch64-macos", "muse")
@@ -307,7 +387,7 @@ class Detection(AgentUpgrade):
         os.symlink(real, self.box.bin_dir() / "muse")
         _, out, log = self.box.run()
         self.assertFalse([line for line in log if line.startswith("muse")])
-        self.assertIn("muse 1.0 (unknown installation at", out)
+        self.assertIn("muse (unknown installation at", out)
 
     def test_missing_agents_are_skipped(self):
         code, out, log = self.box.run()
@@ -407,6 +487,17 @@ class AptInstalls(AgentUpgrade):
             "apt-get DEBIAN_FRONTEND=noninteractive -o DPkg::Lock::Timeout=60 "
             "install --only-upgrade -y openai-codex-cli:amd64", log)
 
+    def test_same_owner_for_path_and_target_is_updated(self):
+        link = self.box.bin_dirs[0] / "codex"
+        self.reset_dpkg()
+        self.box.own_dpkg(link, "openai-codex-cli")
+        self.box.own_dpkg(self.real, "openai-codex-cli")
+        self.box.uid = "0"
+        _, _, log = self.box.run()
+        self.assertIn(
+            "apt-get DEBIAN_FRONTEND=noninteractive -o DPkg::Lock::Timeout=60 "
+            "install --only-upgrade -y openai-codex-cli", log)
+
     def test_diverted_file_is_skipped_without_apt(self):
         self.reset_dpkg()
         self.box.dpkg_text(self.real, f"diversion by local-admin from: {self.real}")
@@ -415,6 +506,29 @@ class AptInstalls(AgentUpgrade):
         self.assertFalse([line for line in log if "apt-get" in line])
         self.assertIn("the file is diverted", out)
         self.assertIn("not upgraded", out)
+
+    def test_conflicting_path_and_target_owners_are_skipped(self):
+        link = self.box.bin_dirs[0] / "codex"
+        self.reset_dpkg()
+        self.box.own_dpkg(link, "codex-launcher")
+        self.box.own_dpkg(self.real, "openai-codex-cli")
+        self.box.uid = "0"
+        _, out, log = self.box.run()
+        self.assertFalse([line for line in log if "apt-get" in line])
+        self.assertIn("conflicting owners", out)
+        self.assertIn("codex-launcher", out)
+        self.assertIn("openai-codex-cli", out)
+
+    def test_diverted_resolved_target_is_skipped(self):
+        link = self.box.bin_dirs[0] / "codex"
+        self.reset_dpkg()
+        self.box.own_dpkg(link, "codex-launcher")
+        self.box.dpkg_text(self.real, f"diversion by local-admin from: {self.real}")
+        self.box.uid = "0"
+        _, out, log = self.box.run()
+        self.assertFalse([line for line in log if "apt-get" in line])
+        self.assertIn("the file is diverted", out)
+        self.assertIn("resolved target", out)
 
     def test_several_owners_on_one_line_are_skipped(self):
         self.reset_dpkg()
@@ -519,14 +633,11 @@ class Failures(AgentUpgrade):
         self.assertIn("✔ codex 1.0 → 2.0", out)
 
     def test_failed_native_update_is_reported(self):
-        local_bin = self.box.home / ".local" / "bin"
-        local_bin.mkdir(parents=True)
-        self.box.agent(local_bin / "agy", "agy")
-        self.box.bin_dirs.append(local_bin)
-        self.box.fail = "native:agy"
+        self.box.codex_standalone()
+        self.box.fail = "native:codex"
         _, out, _ = self.box.run()
-        self.assertIn("✘ agy upgrade failed", out)
-        self.assertIn("boom: agy", out)
+        self.assertIn("✘ codex upgrade failed", out)
+        self.assertIn("boom: codex", out)
 
 
 class Options(AgentUpgrade):

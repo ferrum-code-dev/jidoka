@@ -48,7 +48,7 @@ The executable that `PATH` selects decides how an agent upgrades. Other copies o
 | Homebrew cask | Resolves into the cask's Caskroom directory | `brew upgrade --cask <cask>` |
 | npm global | Resolves into the agent's package under `npm root -g` | `npm install -g <package>@latest` |
 | Debian package | `dpkg-query -S` names the owning package | `apt-get install --only-upgrade <package>` |
-| Native | The layout below, and nothing else | `<agent> update` |
+| Native | The agent's verified layout below | Its supported native updater |
 
 Native layouts, each checked on the resolved path:
 
@@ -56,20 +56,23 @@ Native layouts, each checked on the resolved path:
 | --- | --- |
 | `claude` | a file under `~/.local/share/claude/versions/` (its native installer) |
 | `codex` | `$CODEX_HOME/packages/standalone/releases/<release>/bin/codex`, with `codex-package.json` in `<release>` (its standalone installer). `CODEX_HOME` defaults to `~/.codex` |
-| `agy` | the file `~/.local/bin/agy` itself (its installer). A symlink from there to another file does not count |
+| `muse` | the official launcher, `.muse-version`, and matching `muse-bin-<version>` in one directory |
 
 | Agent | Cask | npm package | Native |
 | --- | --- | --- | --- |
 | `claude` | `claude-code@latest` | `@anthropic-ai/claude-code` | yes, from the layout above |
 | `codex` | `codex` | `@openai/codex` | yes, from the layout above |
-| `muse` | `muse-code` | none | none |
-| `agy` | `antigravity-cli` | none | yes, from the layout above |
+| `muse` | `muse-code` | none | yes, from the layout above |
+| `agy` | `antigravity-cli` | none | none |
 
 - An agent not on `PATH` is skipped.
 - An install that matches no row is skipped. The message shows its path and how to update it.
+- Muse's official launcher stores a version file and a versioned binary beside itself. Jidoka checks those files and uses the launcher's synchronous update mode.
+- Google documents `agy update`, but its Unix installer records no install provenance marker. Jidoka skips non-cask `agy` installs, including a binary at `~/.local/bin/agy`, because it cannot confirm that the updater owns that executable. If the Google installer installed it, run `agy update` directly.
 - Only the copy that `PATH` selects is checked. Other copies are not upgraded.
-- The Debian package name comes from dpkg, not from the command name. dpkg must name exactly one owner for the exact path. The architecture is kept (`pkg:amd64`).
-- A diverted file, several owners, an unusual owner name, or a path with glob characters is skipped, and the message gives the reason. Run `dpkg -S <path>` to inspect it.
+- Unknown executables are skipped before Jidoka runs them to read a version.
+- The Debian package name comes from dpkg, not from the command name. For a symlink on `PATH`, dpkg must report one matching owner for both the link and its resolved target, or one owner for the resolved target when the link is unowned. The architecture is kept (`pkg:amd64`).
+- A diverted file, several owners, conflicting owners, a package-owned symlink with an unowned target, an unusual owner name, or a path with glob characters is skipped, and the message gives the reason. Run `dpkg -S` on both paths to inspect it.
 - apt needs root or `sudo -n` without a password. The script never prompts. Without either, it skips the agent and shows the command to run.
 - apt uses the local package index. Run `sudo apt update` to refresh it first.
 - Cask, npm and apt updates run one at a time for each manager, because each one holds a lock. Native updates run in parallel.

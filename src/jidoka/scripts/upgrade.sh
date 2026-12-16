@@ -44,7 +44,14 @@ skip() { echo "${DIM}– $*${RESET}"; }
 version() { uv tool list 2>/dev/null | grep -E "^$1 " | awk '{print $2}'; }
 
 # First line of an agent CLI's --version output.
-agent_version() { "$1" --version 2>/dev/null | head -n 1; }
+agent_version() {
+  case "$1" in
+    claude) DISABLE_AUTOUPDATER=1 "$1" --version 2>/dev/null | head -n 1 ;;
+    muse) MUSE_NO_AUTO_UPDATE=1 "$1" --version 2>/dev/null | head -n 1 ;;
+    agy) AGY_CLI_DISABLE_AUTO_UPDATE=true "$1" --version 2>/dev/null | head -n 1 ;;
+    *) "$1" --version 2>/dev/null | head -n 1 ;;
+  esac
+}
 
 # True if path $1 is directory $2 or inside it. An empty $2 matches nothing.
 under() {
@@ -92,6 +99,44 @@ EOF
   return 0
 }
 
+# Looks up dpkg ownership for the PATH entry and, when different, its resolved
+# executable. A package owner for only the symlink does not prove that the
+# executable it selects belongs to the same install, so that case is skipped.
+dpkg_lookup_executable() {
+  local path=$1 real=$2 path_rc target_rc path_spec path_reason target_spec target_reason
+  DPKG_SPEC=""; DPKG_REASON=""
+  dpkg_lookup "$path"; path_rc=$?; path_spec=$DPKG_SPEC; path_reason=$DPKG_REASON
+  if [ -n "$real" ] && [ "$real" != "$path" ]; then
+    dpkg_lookup "$real"; target_rc=$?; target_spec=$DPKG_SPEC; target_reason=$DPKG_REASON
+  else
+    target_rc=$path_rc; target_spec=$path_spec; target_reason=$path_reason
+  fi
+
+  if [ "$path_rc" = 2 ]; then
+    DPKG_REASON="$path_reason (PATH entry $path)"; return 2
+  fi
+  if [ "$target_rc" = 2 ]; then
+    DPKG_REASON="$target_reason (resolved target $real)"; return 2
+  fi
+  if [ "$path_rc" = 0 ] && [ "$target_rc" = 0 ]; then
+    if [ "$path_spec" != "$target_spec" ]; then
+      DPKG_REASON="the PATH entry and resolved target have conflicting owners ($path_spec and $target_spec)"
+      return 2
+    fi
+    DPKG_SPEC=$path_spec
+    return 0
+  fi
+  if [ "$path_rc" = 0 ]; then
+    DPKG_REASON="the PATH entry is package-owned but its resolved target is not"
+    return 2
+  fi
+  if [ "$target_rc" = 0 ]; then
+    DPKG_SPEC=$target_spec
+    return 0
+  fi
+  return 1
+}
+
 # Sets APT_PRIV to the prefix for apt-get: "" as root, "sudo -n" when sudo needs no
 # password. Returns 1 otherwise. It never prompts for a password.
 apt_privilege() {
@@ -115,17 +160,33 @@ codex_standalone() {
   [ -f "$releases/$rel/codex-package.json" ]
 }
 
+# True if executable $1 is Meta's Muse launcher with its matching installed
+# binary and state file. The official launcher uses this layout for updates.
+muse_native() {
+  local launcher=$1 dir version
+  [ "${launcher##*/}" = muse ] || return 1
+  [ -x "$launcher" ] && [ "$(head -n 1 "$launcher" 2>/dev/null)" = "#!/usr/bin/env bash" ] || return 1
+  grep -Fq 'MUSE_SYNC_UPDATE' "$launcher" 2>/dev/null || return 1
+  grep -Fq 'MUSE_LAUNCHER_INSTALL' "$launcher" 2>/dev/null || return 1
+  dir=${launcher%/*}
+  [ -r "$dir/.muse-version" ] || return 1
+  IFS= read -r version <"$dir/.muse-version" || return 1
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-R[0-9]+(\.[0-9]+)?$ ]] || return 1
+  [ -x "$dir/muse-bin-$version" ]
+}
+
 # True if agent $1, resolved to executable $2, has a native install that its own
 # updater is documented or verified to handle. Anything else is not upgraded.
 #   claude  its native installer layout: a file under ~/.local/share/claude/versions
 #   codex   its standalone installer layout (see codex_standalone); codex update
-#   agy     the file itself in ~/.local/bin, as its installer places it; agy update
+#   muse    its official launcher and matching versioned binary (see muse_native)
+#   agy     no verified native layout: its installer records no provenance marker
 native_ok() {
   [ -n "$2" ] || return 1
   case "$1" in
     claude) under "$2" "$(readlink -f "$HOME/.local/share/claude/versions")" ;;
     codex) codex_standalone "$2" ;;
-    agy) [ "$2" = "$(readlink -f "$HOME/.local/bin")/agy" ] ;;
+    muse) muse_native "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -135,7 +196,8 @@ unknown_hint() {
   case "$1" in
     claude) echo "run the native installer or the package manager that installed it" ;;
     codex) echo "rerun the standalone installer or use the package manager that installed it" ;;
-    agy) echo "rerun its installer into ~/.local/bin or use the method that installed it" ;;
+    muse) echo "use its official launcher installer or the method that installed it" ;;
+    agy) echo "use the method that installed it; if that was Google's installer, run agy update" ;;
     *) echo "use the method that installed it" ;;
   esac
 }
@@ -247,40 +309,43 @@ npm_root=$(npm root -g 2>/dev/null) || npm_root=""
 #   native  the agent's own updater handles this install (see native_ok)
 # Anything else is "none": it is skipped with a message.
 classify_agent() {
-  local i=$1 agent bin real ver npm_pkg rc
+  local i=$1 agent bin real ver npm_pkg rc target_label
   agent="${agents[i]}"
   agent_method[i]=none; agent_target[i]=""; agent_skip[i]=""
   if ! bin=$(command -v "$agent" 2>/dev/null); then
     agent_skip[i]="$agent (not installed)"; return
   fi
   real=$(readlink -f "$bin" 2>/dev/null) || real=""
-  agent_before[i]=$(agent_version "$agent")
-  ver="$agent ${agent_before[i]}"
+  ver="$agent"
   if [ -n "${agent_casks[i]}" ] && owned_by_cask "$bin" "${agent_casks[i]}"; then
-    agent_method[i]=cask; agent_target[i]=${agent_casks[i]}; return
+    agent_method[i]=cask; agent_target[i]=${agent_casks[i]}
+    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
   fi
   npm_pkg=${agent_npm[i]}
   if [ -n "$npm_pkg" ] && [ -n "$npm_root" ] && [ -n "$real" ] \
       && under "$real" "$(readlink -f "$npm_root")/$npm_pkg"; then
-    agent_method[i]=npm; agent_target[i]=$npm_pkg; return
+    agent_method[i]=npm; agent_target[i]=$npm_pkg
+    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
   fi
   rc=1
-  dpkg_lookup "$bin"; rc=$?
-  if [ "$rc" = 1 ] && [ -n "$real" ]; then dpkg_lookup "$real"; rc=$?; fi
+  dpkg_lookup_executable "$bin" "$real"; rc=$?
   if [ "$rc" = 2 ]; then
-    agent_skip[i]="$ver (apt ownership of $bin is unclear: $DPKG_REASON; not upgraded: inspect it with dpkg -S $bin)"
+    target_label=${real:-unresolved target}
+    agent_skip[i]="$ver (apt ownership of $bin or $target_label is unclear: $DPKG_REASON; not upgraded: inspect both paths with dpkg -S)"
     return
   fi
   if [ "$rc" = 0 ]; then
+    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"
     if apt_privilege; then agent_method[i]=apt; agent_target[i]=$DPKG_SPEC
     else agent_skip[i]="$ver (apt package $DPKG_SPEC needs root, not upgraded: run sudo apt-get install --only-upgrade $DPKG_SPEC)"
     fi
     return
   fi
   if native_ok "$agent" "$real"; then
-    agent_method[i]=native; agent_target[i]=$agent; return
+    agent_method[i]=native; agent_target[i]=$agent
+    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
   fi
-  agent_skip[i]="$ver (unknown installation at $bin, not upgraded: $(unknown_hint "$agent"))"
+  agent_skip[i]="$agent (unknown installation at $bin, not upgraded: $(unknown_hint "$agent"))"
 }
 
 # Runs agent $1's update; its exit status goes to status.$1 and its output to out.$1.
@@ -290,7 +355,11 @@ run_update() {
     cask) brew upgrade --cask "${agent_target[i]}" ;;
     npm) npm install -g "${agent_target[i]}@latest" ;;
     apt) $APT_PRIV env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install --only-upgrade -y "${agent_target[i]}" ;;
-    native) "${agents[i]}" update ;;
+    native)
+      if [ "${agents[i]}" = muse ]; then MUSE_SYNC_UPDATE=1 "${agents[i]}" --version
+      else "${agents[i]}" update
+      fi
+      ;;
   esac >"$UPGRADE_DIR/out.$i" 2>&1
   echo $? >"$UPGRADE_DIR/status.$i"
 }
