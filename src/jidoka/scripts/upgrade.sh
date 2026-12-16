@@ -10,8 +10,9 @@
 #                    shikiru projects, and every configured shikiri-yaku instance
 #
 #   Steps run concurrently within each category: the tool upgrades, the
-#   agent upgrades, and the restarts. Restarts start only after the tool
-#   upgrades, because they depend on whether the tools updated.
+#   agent upgrades, and the restarts. Agent upgrades through one package
+#   manager (brew, npm, apt) run one at a time. Restarts start only after the
+#   tool upgrades, because they depend on whether the tools updated.
 
 product=""
 no_agents=0
@@ -45,13 +46,52 @@ version() { uv tool list 2>/dev/null | grep -E "^$1 " | awk '{print $2}'; }
 # First line of an agent CLI's --version output.
 agent_version() { "$1" --version 2>/dev/null | head -n 1; }
 
+# True if path $1 is directory $2 or inside it. An empty $2 matches nothing.
+under() {
+  [ -n "$2" ] || return 1
+  case "$1" in "$2"|"$2"/*) return 0 ;; esac
+  return 1
+}
+
 # True if executable $1 is the binary of Homebrew cask $2, i.e. it resolves into that cask's Caskroom directory.
 owned_by_cask() {
   local caskroom
   caskroom=$(brew --caskroom 2>/dev/null) || return 1
   [ -n "$caskroom" ] || return 1
-  case "$(readlink -f "$1")" in "$(readlink -f "$caskroom")/$2/"*) return 0 ;; esac
+  under "$(readlink -f "$1")" "$(readlink -f "$caskroom")/$2"
+}
+
+# Prints the Debian package that owns path $1 (dpkg's name, not the command's).
+dpkg_owner() {
+  local out
+  [ -n "$1" ] || return 1
+  command -v dpkg-query >/dev/null 2>&1 || return 1
+  out=$(dpkg-query -S "$1" 2>/dev/null) || return 1
+  out=${out%%$'\n'*}
+  out=${out%%:*}
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out"
+}
+
+# Sets APT_PRIV to the prefix for apt-get: "" as root, "sudo -n" when sudo needs no
+# password. Returns 1 otherwise. It never prompts for a password.
+apt_privilege() {
+  if [ "$(id -u)" = 0 ]; then APT_PRIV=""; return 0; fi
+  if sudo -n true 2>/dev/null; then APT_PRIV="sudo -n"; return 0; fi
   return 1
+}
+
+# True if agent $1, resolved to executable $2, has a native install that its own
+# updater handles. claude: only its native installer layout (docs: ~/.local/share/claude).
+# codex and agy: their own update command, which classify_agent reaches only after the
+# cask, npm and apt checks.
+native_ok() {
+  [ -n "$2" ] || return 1
+  case "$1" in
+    claude) under "$2" "$(readlink -f "$HOME/.local/share/claude")" ;;
+    codex|agy) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # Steps run as background jobs within one category and are waited on
@@ -138,33 +178,101 @@ for ((i=0; i<${#tools[@]}; i++)); do
 done
 reset_jobs
 
-# Upgrade the AI agents concurrently.
+# Upgrade the AI agents. classify_agent picks each agent's method from the
+# executable that PATH selects. The cask, npm and apt updates each run as one
+# lane, one command after another, because brew, npm and apt hold locks. Lanes
+# and native updaters run concurrently.
 if [ "$no_agents" = 0 ]; then
 echo
 echo "${BOLD}${CYAN}agents${RESET}"
 agents=(claude codex muse agy)
 agent_casks=(claude-code@latest codex muse-code antigravity-cli)
-agent_updaters=(update update "" update)
-agent_before=(); agent_skip=(); agent_job=()
-for ((i=0; i<${#agents[@]}; i++)); do
-  agent="${agents[i]}"; cask="${agent_casks[i]}"; updater="${agent_updaters[i]}"
-  agent_before[i]=""; agent_skip[i]=""; agent_job[i]=-1
-  bin=$(command -v "$agent" 2>/dev/null) || { agent_skip[i]="$agent (not installed)"; continue; }
+agent_npm=(@anthropic-ai/claude-code @openai/codex "" "")
+agent_method=(); agent_target=(); agent_skip=(); agent_before=()
+UPGRADE_DIR=$(mktemp -d) || { fail "cannot create a temporary directory"; exit 1; }
+trap 'rm -rf "$UPGRADE_DIR"' EXIT
+npm_root=$(npm root -g 2>/dev/null) || npm_root=""
+
+# Sets agent_method, agent_target, agent_skip and agent_before for agent $1.
+# Methods, checked in this order:
+#   cask    the executable is inside the agent's Homebrew cask (Caskroom)
+#   npm     the executable is inside the agent's package in the npm global root
+#   apt     a Debian package owns the executable; the package name comes from dpkg
+#   native  the agent's own updater handles this install (see native_ok)
+# Anything else is "none": it is skipped with a message.
+classify_agent() {
+  local i=$1 agent bin real owner ver npm_pkg
+  agent="${agents[i]}"
+  agent_method[i]=none; agent_target[i]=""; agent_skip[i]=""
+  if ! bin=$(command -v "$agent" 2>/dev/null); then
+    agent_skip[i]="$agent (not installed)"; return
+  fi
+  real=$(readlink -f "$bin" 2>/dev/null) || real=""
   agent_before[i]=$(agent_version "$agent")
-  cmd=()
-  if [ -n "$cask" ] && owned_by_cask "$bin" "$cask"; then cmd=(brew upgrade --cask "$cask")
-  elif [ -n "$updater" ]; then cmd=("$agent" "$updater")
-  else agent_skip[i]="$agent ${agent_before[i]} (unsupported installation, not upgraded)"; continue; fi
-  agent_job[i]=${#J_LABEL[@]}
-  begin_job "upgrading $agent" "${cmd[@]}"
+  ver="$agent ${agent_before[i]}"
+  if [ -n "${agent_casks[i]}" ] && owned_by_cask "$bin" "${agent_casks[i]}"; then
+    agent_method[i]=cask; agent_target[i]=${agent_casks[i]}; return
+  fi
+  npm_pkg=${agent_npm[i]}
+  if [ -n "$npm_pkg" ] && [ -n "$npm_root" ] && [ -n "$real" ] \
+      && under "$real" "$(readlink -f "$npm_root")/$npm_pkg"; then
+    agent_method[i]=npm; agent_target[i]=$npm_pkg; return
+  fi
+  owner=$(dpkg_owner "$bin") || owner=$(dpkg_owner "$real") || owner=""
+  if [ -n "$owner" ]; then
+    if apt_privilege; then agent_method[i]=apt; agent_target[i]=$owner
+    else agent_skip[i]="$ver (apt package $owner needs root, not upgraded: run sudo apt-get install --only-upgrade $owner)"
+    fi
+    return
+  fi
+  if native_ok "$agent" "$real"; then
+    agent_method[i]=native; agent_target[i]=$agent; return
+  fi
+  agent_skip[i]="$ver (unknown installation at $bin, not upgraded: update it with the method that installed it)"
+}
+
+# Runs agent $1's update; its exit status goes to status.$1 and its output to out.$1.
+run_update() {
+  local i=$1
+  case "${agent_method[i]}" in
+    cask) brew upgrade --cask "${agent_target[i]}" ;;
+    npm) npm install -g "${agent_target[i]}@latest" ;;
+    apt) $APT_PRIV env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install --only-upgrade -y "${agent_target[i]}" ;;
+    native) "${agents[i]}" update ;;
+  esac >"$UPGRADE_DIR/out.$i" 2>&1
+  echo $? >"$UPGRADE_DIR/status.$i"
+}
+
+# Runs the updates of the agents given by index, one after another.
+run_lane() {
+  local i
+  for i in "$@"; do run_update "$i"; done
+}
+
+# Prints the agent names of the given indexes, comma-separated.
+agent_names() {
+  local out="" i
+  for i in "$@"; do out="${out:+$out, }${agents[i]}"; done
+  printf '%s' "$out"
+}
+
+for ((i=0; i<${#agents[@]}; i++)); do classify_agent "$i"; done
+for method in cask npm apt; do
+  lane=()
+  for ((i=0; i<${#agents[@]}; i++)); do
+    if [ "${agent_method[i]}" = "$method" ]; then lane+=("$i"); fi
+  done
+  if [ "${#lane[@]}" != 0 ]; then begin_job "upgrading $(agent_names "${lane[@]}")" run_lane "${lane[@]}"; fi
+done
+for ((i=0; i<${#agents[@]}; i++)); do
+  if [ "${agent_method[i]}" = native ]; then begin_job "upgrading ${agents[i]}" run_lane "$i"; fi
 done
 wait_jobs
 for ((i=0; i<${#agents[@]}; i++)); do
   agent="${agents[i]}"
-  if [ -n "${agent_skip[i]}" ]; then skip "${agent_skip[i]}"; continue; fi
-  j="${agent_job[i]}"
-  if [ "${J_STATUS[j]}" != 0 ]; then
-    fail "$agent upgrade failed"; echo "${J_CAPTURED[j]}" | sed 's/^/    /'; continue
+  if [ "${agent_method[i]}" = none ]; then skip "${agent_skip[i]}"; continue; fi
+  if [ "$(cat "$UPGRADE_DIR/status.$i" 2>/dev/null)" != 0 ]; then
+    fail "$agent upgrade failed"; sed 's/^/    /' "$UPGRADE_DIR/out.$i" 2>/dev/null; continue
   fi
   after=$(agent_version "$agent")
   if [ "${agent_before[i]}" != "$after" ]; then ok "$agent ${agent_before[i]} → $after"
