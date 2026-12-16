@@ -61,16 +61,35 @@ owned_by_cask() {
   under "$(readlink -f "$1")" "$(readlink -f "$caskroom")/$2"
 }
 
-# Prints the Debian package that owns path $1 (dpkg's name, not the command's).
-dpkg_owner() {
-  local out
-  [ -n "$1" ] || return 1
+# Looks up the Debian package that owns the exact path $1, with dpkg-query -S.
+# Returns 0 and sets DPKG_SPEC to the package as dpkg names it, keeping any
+# architecture (openai-codex-cli:amd64), when exactly one package owns the path.
+# Returns 1 when no package owns it. Returns 2 and sets DPKG_REASON when the
+# answer is unsafe to act on: a diverted file, several owners, or a path with
+# glob characters (dpkg-query treats those as patterns).
+dpkg_lookup() {
+  local path=$1 out line owner="" n=0 diverted=0 re='^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$'
+  DPKG_SPEC=""; DPKG_REASON=""
+  [ -n "$path" ] || return 1
   command -v dpkg-query >/dev/null 2>&1 || return 1
-  out=$(dpkg-query -S "$1" 2>/dev/null) || return 1
-  out=${out%%$'\n'*}
-  out=${out%%:*}
-  [ -n "$out" ] || return 1
-  printf '%s\n' "$out"
+  case "$path" in *'*'*|*'?'*|*'['*|*'\'*)
+    DPKG_REASON="the path has glob characters"; return 2 ;;
+  esac
+  out=$(dpkg-query -S "$path" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    case "$line" in "diversion by "*|"local diversion "*) diverted=1; continue ;; esac
+    [ "${line#*: }" = "$path" ] || continue
+    owner=${line%%: *}
+    n=$((n + 1))
+  done <<EOF
+$out
+EOF
+  if [ "$diverted" = 1 ]; then DPKG_REASON="the file is diverted"; return 2; fi
+  [ "$n" = 0 ] && return 1
+  if [ "$n" != 1 ] || [[ $owner == *,* ]]; then DPKG_REASON="several packages own it"; return 2; fi
+  if ! [[ $owner =~ $re ]]; then DPKG_REASON="the owner name is not a package name"; return 2; fi
+  DPKG_SPEC=$owner
+  return 0
 }
 
 # Sets APT_PRIV to the prefix for apt-get: "" as root, "sudo -n" when sudo needs no
@@ -81,16 +100,43 @@ apt_privilege() {
   return 1
 }
 
+# True if executable $1 is a Codex standalone install (upstream scripts/install/install.sh):
+# $CODEX_HOME/packages/standalone/releases/<release>/bin/codex, where the release
+# directory has its codex-package.json manifest. The launcher ~/.local/bin/codex
+# links to the same file through packages/standalone/current.
+codex_standalone() {
+  local releases rest rel
+  releases=$(readlink -f "${CODEX_HOME:-$HOME/.codex}/packages/standalone/releases") || return 1
+  under "$1" "$releases" || return 1
+  rest=${1#"$releases"/}
+  case "$rest" in */bin/codex) ;; *) return 1 ;; esac
+  rel=${rest%/bin/codex}
+  case "$rel" in ""|*/*) return 1 ;; esac
+  [ -f "$releases/$rel/codex-package.json" ]
+}
+
 # True if agent $1, resolved to executable $2, has a native install that its own
-# updater handles. claude: only its native installer layout (docs: ~/.local/share/claude).
-# codex and agy: their own update command, which classify_agent reaches only after the
-# cask, npm and apt checks.
+# updater is documented or verified to handle. Anything else is not upgraded.
+#   claude  its native installer layout: a file under ~/.local/share/claude/versions
+#   codex   its standalone installer layout (see codex_standalone); codex update
+#   agy     the file itself in ~/.local/bin, as its installer places it; agy update
 native_ok() {
   [ -n "$2" ] || return 1
   case "$1" in
-    claude) under "$2" "$(readlink -f "$HOME/.local/share/claude")" ;;
-    codex|agy) return 0 ;;
+    claude) under "$2" "$(readlink -f "$HOME/.local/share/claude/versions")" ;;
+    codex) codex_standalone "$2" ;;
+    agy) [ "$2" = "$(readlink -f "$HOME/.local/bin")/agy" ] ;;
     *) return 1 ;;
+  esac
+}
+
+# Guidance printed with a skipped agent whose install no method verifies.
+unknown_hint() {
+  case "$1" in
+    claude) echo "run the native installer or the package manager that installed it" ;;
+    codex) echo "rerun the standalone installer or use the package manager that installed it" ;;
+    agy) echo "rerun its installer into ~/.local/bin or use the method that installed it" ;;
+    *) echo "use the method that installed it" ;;
   esac
 }
 
@@ -201,7 +247,7 @@ npm_root=$(npm root -g 2>/dev/null) || npm_root=""
 #   native  the agent's own updater handles this install (see native_ok)
 # Anything else is "none": it is skipped with a message.
 classify_agent() {
-  local i=$1 agent bin real owner ver npm_pkg
+  local i=$1 agent bin real ver npm_pkg rc
   agent="${agents[i]}"
   agent_method[i]=none; agent_target[i]=""; agent_skip[i]=""
   if ! bin=$(command -v "$agent" 2>/dev/null); then
@@ -218,17 +264,23 @@ classify_agent() {
       && under "$real" "$(readlink -f "$npm_root")/$npm_pkg"; then
     agent_method[i]=npm; agent_target[i]=$npm_pkg; return
   fi
-  owner=$(dpkg_owner "$bin") || owner=$(dpkg_owner "$real") || owner=""
-  if [ -n "$owner" ]; then
-    if apt_privilege; then agent_method[i]=apt; agent_target[i]=$owner
-    else agent_skip[i]="$ver (apt package $owner needs root, not upgraded: run sudo apt-get install --only-upgrade $owner)"
+  rc=1
+  dpkg_lookup "$bin"; rc=$?
+  if [ "$rc" = 1 ] && [ -n "$real" ]; then dpkg_lookup "$real"; rc=$?; fi
+  if [ "$rc" = 2 ]; then
+    agent_skip[i]="$ver (apt ownership of $bin is unclear: $DPKG_REASON; not upgraded: inspect it with dpkg -S $bin)"
+    return
+  fi
+  if [ "$rc" = 0 ]; then
+    if apt_privilege; then agent_method[i]=apt; agent_target[i]=$DPKG_SPEC
+    else agent_skip[i]="$ver (apt package $DPKG_SPEC needs root, not upgraded: run sudo apt-get install --only-upgrade $DPKG_SPEC)"
     fi
     return
   fi
   if native_ok "$agent" "$real"; then
     agent_method[i]=native; agent_target[i]=$agent; return
   fi
-  agent_skip[i]="$ver (unknown installation at $bin, not upgraded: update it with the method that installed it)"
+  agent_skip[i]="$ver (unknown installation at $bin, not upgraded: $(unknown_hint "$agent"))"
 }
 
 # Runs agent $1's update; its exit status goes to status.$1 and its output to out.$1.
