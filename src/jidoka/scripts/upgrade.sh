@@ -304,8 +304,8 @@ npm_root=$(npm root -g 2>/dev/null) || npm_root=""
 # Sets agent_method, agent_target, agent_skip and agent_before for agent $1.
 # Methods, checked in this order:
 #   cask    the executable is inside the agent's Homebrew cask (Caskroom)
-#   npm     the executable is inside the agent's package in the npm global root
 #   apt     a Debian package owns the executable; the package name comes from dpkg
+#   npm     the executable is inside the agent's package in the npm global root
 #   native  the agent's own updater handles this install (see native_ok)
 # Anything else is "none": it is skipped with a message.
 classify_agent() {
@@ -321,17 +321,11 @@ classify_agent() {
     agent_method[i]=cask; agent_target[i]=${agent_casks[i]}
     agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
   fi
-  npm_pkg=${agent_npm[i]}
-  if [ -n "$npm_pkg" ] && [ -n "$npm_root" ] && [ -n "$real" ] \
-      && under "$real" "$(readlink -f "$npm_root")/$npm_pkg"; then
-    agent_method[i]=npm; agent_target[i]=$npm_pkg
-    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
-  fi
   rc=1
   dpkg_lookup_executable "$bin" "$real"; rc=$?
   if [ "$rc" = 2 ]; then
     target_label=${real:-unresolved target}
-    agent_skip[i]="$ver (apt ownership of $bin or $target_label is unclear: $DPKG_REASON; not upgraded: inspect both paths with dpkg -S)"
+    agent_skip[i]="$agent (apt ownership of $bin or $target_label is unclear: $DPKG_REASON; not upgraded: inspect both paths with dpkg -S)"
     return
   fi
   if [ "$rc" = 0 ]; then
@@ -340,6 +334,12 @@ classify_agent() {
     else agent_skip[i]="$ver (apt package $DPKG_SPEC needs root, not upgraded: run sudo apt-get install --only-upgrade $DPKG_SPEC)"
     fi
     return
+  fi
+  npm_pkg=${agent_npm[i]}
+  if [ -n "$npm_pkg" ] && [ -n "$npm_root" ] && [ -n "$real" ] \
+      && under "$real" "$(readlink -f "$npm_root")/$npm_pkg"; then
+    agent_method[i]=npm; agent_target[i]=$npm_pkg
+    agent_before[i]=$(agent_version "$agent"); ver="$agent ${agent_before[i]}"; return
   fi
   if native_ok "$agent" "$real"; then
     agent_method[i]=native; agent_target[i]=$agent
@@ -356,7 +356,7 @@ run_update() {
     npm) npm install -g "${agent_target[i]}@latest" ;;
     apt) $APT_PRIV env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install --only-upgrade -y "${agent_target[i]}" ;;
     native)
-      if [ "${agents[i]}" = muse ]; then MUSE_SYNC_UPDATE=1 "${agents[i]}" --version
+      if [ "${agents[i]}" = muse ]; then MUSE_NO_AUTO_UPDATE=0 MUSE_SYNC_UPDATE=1 "${agents[i]}" --version
       else "${agents[i]}" update
       fi
       ;;

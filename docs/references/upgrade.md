@@ -46,8 +46,8 @@ The executable that `PATH` selects decides how an agent upgrades. Other copies o
 | Install | Detected by | Update |
 | --- | --- | --- |
 | Homebrew cask | Resolves into the cask's Caskroom directory | `brew upgrade --cask <cask>` |
-| npm global | Resolves into the agent's package under `npm root -g` | `npm install -g <package>@latest` |
 | Debian package | `dpkg-query -S` names the owning package | `apt-get install --only-upgrade <package>` |
+| npm global | Resolves into the agent's package under `npm root -g`, after checking for Debian ownership | `npm install -g <package>@latest` |
 | Native | The agent's verified layout below | Its supported native updater |
 
 Native layouts, each checked on the resolved path:
@@ -68,6 +68,7 @@ Native layouts, each checked on the resolved path:
 - An agent not on `PATH` is skipped.
 - An install that matches no row is skipped. The message shows its path and how to update it.
 - Muse's official launcher stores a version file and a versioned binary beside itself. Jidoka checks those files and uses the launcher's synchronous update mode.
+- Jidoka clears `MUSE_NO_AUTO_UPDATE` for an explicit Muse upgrade so the launcher can honor its synchronous update request. Version checks still set the flag to avoid background updates.
 - Google documents `agy update`, but its Unix installer records no install provenance marker. Jidoka skips non-cask `agy` installs, including a binary at `~/.local/bin/agy`, because it cannot confirm that the updater owns that executable. If the Google installer installed it, run `agy update` directly.
 - Only the copy that `PATH` selects is checked. Other copies are not upgraded.
 - Unknown executables are skipped before Jidoka runs them to read a version.

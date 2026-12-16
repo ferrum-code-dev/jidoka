@@ -104,6 +104,7 @@ class Sandbox:
         self.sudo_ok = "0"
         self.fail = ""
         self.sleep = "0"
+        self.muse_no_auto_update = "0"
 
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +149,13 @@ class Sandbox:
         self.write(install_dir / "muse", textwrap.dedent("""\
             #!/usr/bin/env bash
             # Official launcher markers: MUSE_SYNC_UPDATE and MUSE_LAUNCHER_INSTALL
+            # MUSE_NO_AUTO_UPDATE takes precedence over the synchronous update flag.
+            if [ "${MUSE_NO_AUTO_UPDATE:-0}" = 1 ]; then
+              if [ "${MUSE_SYNC_UPDATE:-0}" = 1 ]; then
+                echo "muse update disabled" >> "$T5_LOG"
+              fi
+              if [ "$1" = --version ]; then cat "$T5_VERDIR/muse"; exit 0; fi
+            fi
             if [ "${MUSE_SYNC_UPDATE:-0}" = 1 ]; then
               echo "muse synchronous update" >> "$T5_LOG"
               echo 2.0 > "$T5_VERDIR/muse"
@@ -185,6 +193,7 @@ class Sandbox:
             "T5_SUDO_OK": self.sudo_ok,
             "T5_FAIL": self.fail,
             "T5_SLEEP": self.sleep,
+            "MUSE_NO_AUTO_UPDATE": self.muse_no_auto_update,
         }
         proc = subprocess.run(
             ["/bin/bash", str(SCRIPT), *args],
@@ -232,9 +241,11 @@ class Detection(AgentUpgrade):
 
     def test_verified_muse_launcher_uses_its_synchronous_updater(self):
         self.box.muse_native()
+        self.box.muse_no_auto_update = "1"
         code, out, log = self.box.run()
         self.assertEqual(code, 0)
         self.assertIn("muse synchronous update", log)
+        self.assertNotIn("muse update disabled", log)
         self.assertIn("✔ muse 1.0 → 2.0", out)
 
     def test_unverified_muse_at_default_path_is_skipped(self):
@@ -446,6 +457,42 @@ class AptInstalls(AgentUpgrade):
             "apt-get DEBIAN_FRONTEND=noninteractive -o DPkg::Lock::Timeout=60 "
             "install --only-upgrade -y openai-codex-cli", log)
         self.assertNotIn("codex update", log)
+
+    def test_dpkg_owner_precedes_npm_membership(self):
+        npm_real = self.box.agent(
+            self.box.npm_root / "@openai" / "codex" / "bin" / "codex.js", "codex")
+        link = self.box.bin_dirs[0] / "codex"
+        link.unlink()
+        os.symlink(npm_real, link)
+        self.box.dpkg_db.write_text("")
+        self.box.own_dpkg(link, "codex-debian")
+        self.box.own_dpkg(npm_real, "codex-debian")
+        self.box.uid = "0"
+
+        _, _, log = self.box.run()
+
+        self.assertIn(
+            "apt-get DEBIAN_FRONTEND=noninteractive -o DPkg::Lock::Timeout=60 "
+            "install --only-upgrade -y codex-debian", log)
+        self.assertFalse([line for line in log if line.startswith("npm install")])
+
+    def test_ambiguous_dpkg_owner_inside_npm_prefix_is_skipped(self):
+        npm_real = self.box.agent(
+            self.box.npm_root / "@openai" / "codex" / "bin" / "codex.js", "codex")
+        link = self.box.bin_dirs[0] / "codex"
+        link.unlink()
+        os.symlink(npm_real, link)
+        self.box.dpkg_db.write_text("")
+        self.box.own_dpkg(npm_real, "codex-debian")
+        self.box.own_dpkg(npm_real, "other-codex-package")
+        self.box.uid = "0"
+
+        _, out, log = self.box.run()
+
+        self.assertFalse([line for line in log if line.startswith("apt-get")])
+        self.assertFalse([line for line in log if line.startswith("npm install")])
+        self.assertIn("codex (apt ownership", out)
+        self.assertIn("several packages own it", out)
 
     def test_non_root_without_passwordless_sudo_is_skipped_with_command(self):
         self.box.uid = "501"
