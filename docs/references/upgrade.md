@@ -41,16 +41,28 @@ An unknown `product` exits with status 1 before anything is upgraded.
 
 ## Agents
 
-The executable on `PATH` decides how an agent upgrades.
+The executable that `PATH` selects decides how an agent upgrades. Other copies on `PATH` are not upgraded.
 
-| Agent | From its Homebrew cask | Otherwise |
+| Install | Detected by | Update |
 | --- | --- | --- |
-| `claude` | `brew upgrade --cask claude-code@latest` | `claude update` |
-| `codex` | `brew upgrade --cask codex` | `codex update` |
-| `muse` | `brew upgrade --cask muse-code` | not upgraded |
-| `agy` | `brew upgrade --cask antigravity-cli` | `agy update` |
+| Homebrew cask | Resolves into the cask's Caskroom directory | `brew upgrade --cask <cask>` |
+| npm global | Resolves into the agent's package under `npm root -g` | `npm install -g <package>@latest` |
+| Debian package | `dpkg-query -S` names the owning package | `apt-get install --only-upgrade <package>` |
+| Native | Claude: `~/.local/share/claude`. Codex and agy: any other install | `<agent> update` |
+
+| Agent | Cask | npm package | Native |
+| --- | --- | --- | --- |
+| `claude` | `claude-code@latest` | `@anthropic-ai/claude-code` | Native installer layout only |
+| `codex` | `codex` | `@openai/codex` | `codex update` |
+| `muse` | `muse-code` | none | none |
+| `agy` | `antigravity-cli` | none | `agy update` |
 
 - An agent not on `PATH` is skipped.
+- An install that matches no row is skipped and its path is shown. Update it with the method that installed it.
+- The Debian package name comes from dpkg, not from the command name.
+- apt needs root or `sudo -n` without a password. The script never prompts. Without either, it skips the agent and shows the command to run.
+- apt uses the local package index. Run `sudo apt update` to refresh it first.
+- Cask, npm and apt updates run one at a time for each manager, because each one holds a lock. Native updates run in parallel.
 - The first line of `--version` before and after shows the change.
 
 ## Output
@@ -71,6 +83,8 @@ The executable on `PATH` decides how an agent upgrades.
 - `shikiru`, `shikiri-yaku` (optional)
 - `tmux` and `python3` for standalone discovery
 - `brew` for cask agents
+- `npm` for npm agents
+- `dpkg-query`, `apt-get`, and root or `sudo -n` for Debian agents
 
 ## Limits
 
